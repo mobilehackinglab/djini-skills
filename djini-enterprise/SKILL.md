@@ -361,6 +361,38 @@ curl -s -X POST "$DJINI_CONSOLE_URL/api/dashboard/scans/$PROJECT_NAME/stop" -H "
 
 **Status progression:** `VERIFYING -> PENDING -> QUEUED -> IN_PROGRESS -> COMPLETED`
 
+### Decrypted App Store IPA (no device needed)
+
+Downloads an iOS app from the App Store and returns the decrypted IPA. Nothing
+is installed and no project or device is required. Works for free apps and for
+paid apps the lab's Apple account already owns; a `403` with code
+`FEATURE_DISABLED` means the plan has no App Store access.
+
+```bash
+API="$DJINI_CONSOLE_URL/api/dashboard/appstore"
+AUTH="Authorization: Bearer $DJINI_API_KEY"
+
+# 1. Find the app: note trackId, bundleId and appName of the exact match
+curl -s -H "$AUTH" "$API/search?q=Signal" \
+  | jq '.results[] | {trackId, bundleId, appName, version, price}'
+
+# 2. Start the download (add "versionId": "<digits>" for an older build)
+ID=$(jq -n --argjson t "$TRACK_ID" --arg b "$BUNDLE_ID" --arg n "$APP_NAME" \
+       '{trackId: $t, bundleId: $b, appName: $n}' \
+  | curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d @- "$API/downloads" \
+  | jq -r .id)
+
+# 3. Poll until stage is "completed" (or "failed": report .error as it is)
+curl -s -H "$AUTH" "$API/downloads/$ID" | jq '{stage, progress, error}'
+
+# 4. Fetch the IPA. This works once: the server copy is deleted afterwards
+curl -sf -H "$AUTH" -o app.ipa "$API/downloads/$ID/ipa" && unzip -tq app.ipa
+```
+
+**Stages:** `queued -> checking_source -> downloading -> preparing -> decrypting -> completed`. Most apps take under two minutes; poll every 5 seconds.
+
+**Errors:** `409` on the IPA call means not finished yet. `404` means the id is not yours, was already fetched, or expired (24 hours) — start a new download.
+
 ### Findings
 
 ```bash
